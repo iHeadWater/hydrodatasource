@@ -39,7 +39,104 @@ mean_rainfall = basin_mean_func(rainfall_df, weights_dict=weights_dict)
 print(mean_rainfall)
 ```
 
-## Rainfall-Runoff Event Identification (场次划分)
+## Flood Event Identification
+
+Use `identify_flood_events` for one basin. Supply a pandas Series indexed by
+unique, increasing, timezone-naive timestamps. The default flow unit is m³/s.
+Precipitation is in mm per time step and must have the same index as flow.
+
+| Method | Required inputs | Result |
+| --- | --- | --- |
+| `baseflow` | Daily discharge and a fixed threshold or reference period | Complete rise and recession episodes, candidate peaks, baseflow and quickflow |
+| `dmca_esr` | Regular, complete discharge and rainfall, basin area in km² | Paired rainfall and runoff intervals, including native DMCA fields |
+
+### Daily baseflow events
+
+The following example uses the USGS column from a CAMELS-US daily export.
+For discharge already in m³/s, pass the series directly without the cfs tag.
+
+```python
+import pandas as pd
+from hydrodatasource.processor import identify_flood_events
+
+daily = pd.read_csv("03364500.csv", index_col="date", parse_dates=["date"])
+flow = daily["q_cfs"].where(daily["valid_q"] == 1)
+flow.attrs["units"] = "cfs"
+result = identify_flood_events(
+    flow,
+    basin_id="03364500",
+    method="baseflow",
+    threshold_period=("1981-01-01", "2000-12-31"),
+)
+print(result.events[["event_id", "start_date", "end_date", "peak_date", "peak_q"]])
+print(result.metadata["flow_threshold"])
+```
+
+The processor converts cfs to m³/s before calculating the linear 90th
+percentile over the inclusive reference period. It requires at least 365 valid
+days by default. Override `percentile` or `min_valid_days` as needed. To reuse a
+threshold instead, pass `flow_threshold` in m³/s and omit `threshold_period`.
+Keep full precision through detection. Rounding before separation can turn an
+equality into a strict inequality and change an event boundary.
+
+The default settings follow `camels-flood-events-v2.0.0`. The processor splits
+daily flow at missing dates or NaNs and runs simplified UKIH separately on
+each segment. A 5-day block minimum is an anchor if 0.9 times that minimum
+is strictly less than both neighboring minima. Anchors keep their original
+values. Segments without anchors use their minimum and are flagged. Local
+peaks must pass both the flow and relief thresholds. Two successive days
+with flow at most 1.1 times baseflow plus 0.01 m³/s confirm recovery.
+Overlapping intervals, including a shared boundary day, form one episode.
+The earliest maximum is the primary peak.
+
+Pass a dictionary in `method_params` to override the settings of
+`BaseflowParameters` in `processor/baseflow_events.py`. Target dates must
+represent daily observations at midnight. Supply the original series start to
+reproduce the same block alignment. Separation uses surrounding observations,
+so these are retrospective labels. For independent evaluation, determine the
+threshold on training data and process splits separately.
+
+### DMCA-ESR through the same entry point
+
+```python
+from hydrodatasource.processor import identify_flood_events
+
+paired = identify_flood_events(
+    flow.loc[:"2013-09-30"],
+    basin_id="03364500",
+    method="dmca_esr",
+    rain=daily.loc[:"2013-09-30", "precip_mm_day"],
+    basin_area=237.09,
+    flow_threshold=6.427924,
+)
+```
+
+The unified interface converts discharge and the threshold for the native
+single-basin function. With no threshold option it uses 0.02 mm/h. Set
+`method_params` to override `rain_min` (mm/h) or `max_window` (steps).
+The separate native batch function `get_rr_events` retains its original defaults.
+
+### Results and batch processing
+
+- `result.events` lists inclusive dates, peak discharge (m³/s), duration
+  (days) and stable event IDs. The baseflow method leaves `rain_start` and
+  `rain_end` empty even when rain is supplied. DMCA keeps its original
+  duration and volume fields, which use the native end-exclusive convention.
+- `result.series` contains the observations, a binary `flood_event` mask and
+  `event_id`. Daily baseflow results also include `baseflow` and `quickflow`.
+  A single run of positive markers can cover several adjacent floods.
+  Use `result.iter_events(warmup_length=365)` for separate (ID, frame)
+  pairs. Each frame contains up to 365 preceding steps with their flood
+  labels cleared. For `FloodEventDatasource.extract_flood_events`, supply
+  the required rain and PET columns, reset the time index and pass one
+  frame at a time with the same warmup length.
+- `result.metadata` records the effective threshold and method parameters.
+- `get_flood_events` accepts xarray arrays with `basin` and `time` dimensions.
+  It returns one result per basin ID, aligns by label, and accepts a shared
+  flow threshold, a mapping keyed by basin or a common reference period for
+  basin-specific percentiles.
+
+## Native DMCA-ESR
 
 The `dmca_esr.py` module implements the DMCA-ESR method for identifying and separating individual rainfall-runoff events from continuous time series data. This is crucial for event-based hydrological modeling and analysis.
 

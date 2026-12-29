@@ -153,7 +153,7 @@ storage:
 
 Beyond reading data, `hydrodatasource` also includes modules for:
 
--   **`processor`**: Perform advanced calculations like identifying rainfall-runoff events (`dmca_esr.py`) and calculating basin-wide mean rainfall from station data (`basin_mean_rainfall.py`).
+-   **`processor`** provides `identify_flood_events` for daily discharge (`baseflow`) or paired precipitation and flow (`dmca_esr`), and calculates basin-wide mean rainfall from station data.
 -   **`cleaner`**: Clean raw time series data. This includes tools for smoothing noisy streamflow data, correcting anomalies in rainfall and water level records, and back-calculating reservoir inflow.
 
 The usage of these modules is described in the [API Reference](https://iHeadWater.github.io/hydrodatasource/api). We will add more examples in the future.

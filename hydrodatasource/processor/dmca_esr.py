@@ -79,9 +79,8 @@ def step1_step2_tr_and_fluctuations_timeseries(rain, flow, rain_min, max_window)
             (fluct_rain[int_index, start_slice:dst_slice])
             * (fluct_flow[int_index, start_slice:dst_slice])
         )
-        rho[int_index] = F_rain_flow[int_index] / (
-            np.sqrt(F_rain[int_index]) * np.sqrt(F_flow[int_index])
-        )
+        scale = np.sqrt(F_rain[int_index]) * np.sqrt(F_flow[int_index])
+        rho[int_index] = F_rain_flow[int_index] / scale if scale else np.nan
     pos_min = np.argmin(rho)
     Tr = pos_min + 1
     tol_fluct_rain = (rain_min / (2 * Tr + 1)) * Tr
@@ -180,12 +179,12 @@ def step6_checks_on_rain_events(
     rain = rain.T
     beginning_rain = beginning_rain.copy()
     end_rain = end_rain.copy()
-    if beginning_rain[0] == 0:  # 掐头
+    if beginning_rain.size and beginning_rain[0] == 0:  # 掐头
         beginning_rain = beginning_rain[1:]
         end_rain = end_rain[1:]
         beginning_core = beginning_core[1:]
         end_core = end_core[1:]
-    if end_rain[-1] == rain.size - 1:  # 去尾
+    if end_rain.size and end_rain[-1] == rain.size - 1:  # 去尾
         beginning_rain = beginning_rain[:-2]
         end_rain = end_rain[:-2]
         beginning_core = beginning_core[:-2]
@@ -452,6 +451,8 @@ def step10_checks_on_overlapping_events(
 
 def baseflow_curve(beginning_flow, end_flow, flow, time):
     baseflow = np.copy(flow)
+    if not len(beginning_flow):
+        return baseflow
     beg_end_series = np.array([], dtype=beginning_flow[0].dtype)
     for j in range(len(beginning_flow)):
         beg_end_series = np.concatenate(
@@ -461,8 +462,8 @@ def baseflow_curve(beginning_flow, end_flow, flow, time):
     for k in range(len(beg_end_series) - 1):
         index_beg = np.where(time == beg_end_series[k])[0]
         index_end = np.where(time == beg_end_series[k + 1])[0]
-        index_beg = int(index_beg)
-        index_end = int(index_end)
+        index_beg = index_beg.item()
+        index_end = index_end.item()
         if (
             len(np.where(np.isnan(flow[index_beg : index_end + 1]) == 1)[0])
             >= len(flow[index_beg : index_end + 1]) * 0.9
@@ -552,8 +553,8 @@ def step11_event_analysis(
         )
         index_beginning_event = np.where(time == beginning_rain[h])[0]
         index_end_event = np.where(time == end_rain[h])[0]
-        index_beginning_event = int(index_beginning_event)
-        index_end_event = int(index_end_event)
+        index_beginning_event = index_beginning_event.item()
+        index_end_event = index_end_event.item()
         volume_rain[h] = (
             np.nansum(rain[index_beginning_event:index_end_event]) * multiple
         )
@@ -570,13 +571,19 @@ def step11_event_analysis(
         for h in range(len(beginning_flow)):
             index_beginning_event = np.where(time == beginning_flow[h])[0]
             index_end_event = np.where(time == end_flow[h])[0]
-            index_beginning_event = int(index_beginning_event)
-            index_end_event = int(index_end_event)
+            index_beginning_event = index_beginning_event.item()
+            index_end_event = index_end_event.item()
 
             q = flow[index_beginning_event:index_end_event]
             qb = baseflow[index_beginning_event:index_end_event]
             volume_runoff[h] = np.nansum(q - qb) * multiple
-    runoff_ratio = volume_runoff / volume_rain
+    # Zero-rain candidates are discarded below.
+    runoff_ratio = np.divide(
+        volume_runoff,
+        volume_rain,
+        out=np.full_like(volume_runoff, np.nan),
+        where=volume_rain != 0,
+    )
     result_df = pd.DataFrame(
         {
             "BEGINNING_RAIN": beginning_rain,
@@ -594,8 +601,8 @@ def step11_event_analysis(
     for i in range(len(beginning_rain)):
         index_beginning_event = np.where(time == beginning_flow[i])[0]
         index_end_event = np.where(time == end_flow[i])[0]
-        index_beginning_event = int(index_beginning_event)
-        index_end_event = int(index_end_event)
+        index_beginning_event = index_beginning_event.item()
+        index_end_event = index_end_event.item()
         if flow[index_beginning_event:index_end_event].max() < flow_threshold:
             drop_list.append(i)
         if result_df["DURATION_RAIN"].iloc[i] > duration_max:
