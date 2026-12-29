@@ -136,6 +136,75 @@ The separate native batch function `get_rr_events` retains its original defaults
   flow threshold, a mapping keyed by basin or a common reference period for
   basin-specific percentiles.
 
+## Rainfall Augmentation
+
+The `progressive` method operates on total daily precipitation in mm/day.
+For an event with *m* days above `wet_threshold` (default 0), retain the
+first *k* wet days for each *k* from 1 to *m*. Multiply those values by
+each factor in `scales` and set all other event days to zero. Preserve the
+dates, dry gaps and event length. There are four default factors in order,
+0.67, 0.80, 1.25 and 1.50. A dry event stays in the source table with zero
+scenarios. Missing precipitation is an error.
+
+### One training event
+
+```python
+import pandas as pd
+from hydrodatasource.processor import augment_rainfall
+
+rain = pd.Series([0, 10, 20, 0, 30, 0, 0], index=pd.date_range("2001-06-01", periods=7))
+one = augment_rainfall(rain, basin_id="001", source_event_id="e1")
+print(one.rainfall["e1"].shape)  # (12, 7)
+print(one.rainfall["e1"].sel(scenario="e1-K2-A125").values)
+# [0, 12.5, 25, 0, 0, 0, 0]
+```
+
+The single-event input can also be a daily DataFrame with `rain`, `T`
+(temperature) and `PET` (potential evapotranspiration). If it includes
+leading history, set `warmup_length` to the number of history rows. Only
+the remaining days are eligible for perturbation.
+
+### Selected events from a flood catalogue
+
+Pass the result from either daily identification method. Use the training
+manifest for the same basin and split. The caller chooses eligible IDs,
+so keep validation and test floods out of this list. The flood intervals
+define the augmented windows, including the end day. An independently
+identified DMCA rainfall window does not change those dates.
+
+```python
+from hydrodatasource.processor import augment_flood_events, preview_augmentation
+
+# result and daily come from the daily baseflow example above.
+training = pd.read_csv("events.csv", dtype={"sid": str})
+train_ids = training.loc[training.sid == "03364500", "event_id"].tolist()
+options = dict(
+    source_event_ids=train_ids,
+    rain=daily["precip_mm_day"],
+    warmup_length=365,
+)
+plan = preview_augmentation(result, **options)
+print(plan[["scenarios", "scenario_days"]].sum())
+augmented = augment_flood_events(result, **options)
+print(augmented.metadata)
+```
+
+Skip the separate rain argument if `result.series` already includes `rain`.
+For batch processing, history comes from the continuous series preceding
+each event. The full requested history must exist. The preflight reads only
+the selected windows and counts scenarios without building their matrices.
+
+- `source_events` has the same per-event counts as the preview.
+- `scenarios` records the parent ID, range, wet-day count, scale, cutoff
+  (zero-based within the flood), first removed wet date and totals in mm.
+  IDs preserve the source, *k* and percentage scale. Keep the configuration
+  with each result when comparing different wet-day thresholds.
+- `rainfall[event_id]` is a separate xarray DataArray named `P_aug` with
+  dimensions `scenario` and `time`. Different event lengths need no padding.
+- `scenario_forcing(scenario_id)` returns one weather frame with the original
+  warmup and any supplied `T` and `PET`. Observed discharge is excluded.
+  Generating a runoff target requires a separate hydrological simulation.
+
 ## Native DMCA-ESR
 
 The `dmca_esr.py` module implements the DMCA-ESR method for identifying and separating individual rainfall-runoff events from continuous time series data. This is crucial for event-based hydrological modeling and analysis.

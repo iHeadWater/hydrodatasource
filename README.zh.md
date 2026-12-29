@@ -151,6 +151,7 @@ storage:
 除了读取数据，`hydrodatasource` 还包括用于以下功能的模块：
 
 -   **`processor`** 提供[统一洪水划分入口](docs/processor.md#flood-event-identification)。`baseflow` 从日流量自动分割基流并识别整场洪水，`dmca_esr` 从降雨和流量识别配对事件。另支持按站点数据计算流域平均降雨量。
+    [降雨增强](docs/processor.md#rainfall-augmentation)支持对选定的训练洪水预览情景数（`preview_augmentation`）和批量生成日降雨（`augment_flood_events`）。已有单场资料可以直接调用 `augment_rainfall`。
 -   **`cleaner`**: 清洗原始时间序列数据。这包括平滑嘈杂的径流数据、校正降雨和水位记录中的异常，以及反算水库入库流量的工具。
 
 这些模块的用法在[API 参考](https://iHeadWater.github.io/hydrodatasource/api)中有描述。我们将来会添加更多示例。

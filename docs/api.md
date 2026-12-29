@@ -132,6 +132,28 @@ registry of hydrodatasource datasets (e.g. `songliao_event`). `ResolverContext` 
       show_root_heading: true
       show_source: false
 
+### Rainfall Augmentation
+
+::: hydrodatasource.processor.rainfall_augmentation.augment_rainfall
+    options:
+      show_root_heading: true
+      show_source: false
+
+::: hydrodatasource.processor.rainfall_augmentation.augment_flood_events
+    options:
+      show_root_heading: true
+      show_source: false
+
+::: hydrodatasource.processor.rainfall_augmentation.preview_augmentation
+    options:
+      show_root_heading: true
+      show_source: false
+
+::: hydrodatasource.processor.rainfall_augmentation.RainfallAugmentationResult
+    options:
+      show_root_heading: true
+      show_source: false
+
 ### Native DMCA-ESR
 
 ::: hydrodatasource.processor.dmca_esr.get_rr_events
