@@ -76,6 +76,11 @@ def _threshold(flow, fixed, period, percentile, min_valid_days):
     start, end = map(pd.Timestamp, period)
     if start > end or not 0 <= percentile <= 100 or min_valid_days < 1:
         raise ValueError("Invalid threshold_period, percentile or min_valid_days")
+    if not (flow.index[0] <= start and end <= flow.index[-1]):
+        raise ValueError(
+            f"threshold_period must be within flow coverage "
+            f"[{flow.index[0]}, {flow.index[-1]}]"
+        )
     reference = flow.loc[start:end].dropna()
     valid_days = reference.index.normalize().nunique()
     if valid_days < min_valid_days:
@@ -98,11 +103,6 @@ def _dmca_events(flow, rain, area, threshold, hours, *, max_window=100, rain_min
         raise ValueError("DMCA-ESR requires complete rain and flow series")
     if area is None or not np.isfinite(area) or area <= 0:
         raise ValueError("DMCA-ESR requires a positive basin_area in km²")
-    if not isinstance(max_window, int) or max_window < 3:
-        raise ValueError("DMCA max_window must be an integer of at least 3")
-    largest_window = max_window if max_window % 2 else max_window - 1
-    if largest_window > len(flow):
-        raise ValueError("DMCA max_window must fit the series")
     if not np.isfinite(rain_min) or rain_min < 0:
         raise ValueError("rain_min must be nonnegative")
     # The single-basin API expects depths per step and thresholds in mm/h.
@@ -208,7 +208,8 @@ def identify_flood_events(
     Supply flow in m³/s (default) or tag flow.attrs['units'] as 'cfs'.
     Optional precipitation is in mm per step. All flow thresholds are in m³/s.
     For daily 'baseflow', choose a fixed threshold in m³/s or an inclusive
-    reference period for the linear percentile. Missing days break the series.
+    reference period within the flow record for the linear percentile.
+    Missing days break the series.
     UKIH runs internally. Rain is optional and is never attributed to a flood.
 
     'dmca_esr' requires rain, area in km² and a regular whole-hour grid.

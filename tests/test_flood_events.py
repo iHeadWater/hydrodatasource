@@ -52,6 +52,30 @@ def test_percentile_reference_does_not_include_later_peaks():
         )
 
 
+@pytest.mark.parametrize(
+    "period",
+    [("1999-12-31", "2000-01-05"), ("2000-01-01", "2000-01-06")],
+)
+def test_threshold_period_must_fit_even_when_enough_days_are_valid(period):
+    q = daily([1, 1, 8, 1, 1])
+    with pytest.raises(ValueError, match="threshold_period.*coverage"):
+        identify_flood_events(
+            q,
+            basin_id="001",
+            method="baseflow",
+            threshold_period=period,
+            min_valid_days=5,
+        )
+    full = identify_flood_events(
+        q,
+        basin_id="001",
+        method="baseflow",
+        threshold_period=(q.index[0], q.index[-1]),
+        min_valid_days=5,
+    )
+    assert full.metadata["reference_valid_days"] == 5
+
+
 def test_cfs_is_converted_before_comparing_turning_points_without_rounding():
     q = daily([27.0, 30.0, 60.0])
     q.attrs["units"] = "cfs"
@@ -153,10 +177,54 @@ def test_dmca_matches_native_single_basin_and_preserves_original_fields():
     assert result.metadata["flow_threshold_mm_h"] == pytest.approx(0.072)
 
 
-def test_dry_dmca_series_has_no_events():
-    values = daily(np.zeros(110))
+def test_dmca_rejects_an_empty_correlation_window():
+    from hydrodatasource.processor.dmca_esr import rainfall_runoff_event_identify
+
+    q = daily([1, 2, 1])
+    with pytest.raises(ValueError, match="DMCA"):
+        identify_flood_events(
+            q,
+            basin_id="001",
+            method="dmca_esr",
+            rain=q,
+            basin_area=10,
+            method_params={"max_window": 3},
+        )
+    with pytest.raises(ValueError, match="DMCA"):
+        rainfall_runoff_event_identify(q, q, max_window=3)
+
+
+@pytest.mark.parametrize("values", [[0, 0, 1, 0, 0, 1], [0, 0, 1, 0, 0]])
+def test_dmca_ignores_zero_variance_or_empty_larger_window(values):
+    from hydrodatasource.processor.dmca_esr import (
+        step1_step2_tr_and_fluctuations_timeseries,
+    )
+
+    # The 3-step window is valid. The 5-step window has either zero variance
+    # or no interior samples. Neither should win the minimum correlation.
+    x = np.array(values, dtype=float)
+    tr, *fluctuations = step1_step2_tr_and_fluctuations_timeseries(x, x, 0.02, 5)
+    assert tr == 1
+    assert np.isfinite(fluctuations).all()
+
+
+@pytest.mark.parametrize("dry", ["rain", "flow", "both"])
+def test_dry_dmca_series_has_no_events(dry):
+    from hydrodatasource.processor.dmca_esr import (
+        step1_step2_tr_and_fluctuations_timeseries,
+    )
+
+    signal = daily(np.arange(110) % 5)
+    rain = signal if dry == "flow" else signal * 0
+    flow = signal if dry == "rain" else signal * 0
+    assert (
+        step1_step2_tr_and_fluctuations_timeseries(
+            rain.to_numpy(), flow.to_numpy(), 0.02, 100
+        )
+        is None
+    )
     result = identify_flood_events(
-        values, basin_id="001", method="dmca_esr", rain=values, basin_area=10
+        flow, basin_id="001", method="dmca_esr", rain=rain, basin_area=10
     )
     assert result.events.empty
     assert result.series.flood_event.sum() == 0

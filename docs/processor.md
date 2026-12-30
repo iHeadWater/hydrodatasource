@@ -73,8 +73,9 @@ print(result.metadata["flow_threshold"])
 ```
 
 The processor converts cfs to m³/s before calculating the linear 90th
-percentile over the inclusive reference period. It requires at least 365 valid
-days by default. Override `percentile` or `min_valid_days` as needed. To reuse a
+percentile over the inclusive reference period. Both endpoints must be within
+the flow record. The default minimum is 365 valid days within that period.
+Override `percentile` or `min_valid_days` as needed. To reuse a
 threshold instead, pass `flow_threshold` in m³/s and omit `threshold_period`.
 Keep full precision through detection. Rounding before separation can turn an
 equality into a strict inequality and change an event boundary.
@@ -114,6 +115,10 @@ paired = identify_flood_events(
 The unified interface converts discharge and the threshold for the native
 single-basin function. With no threshold option it uses 0.02 mm/h. Set
 `method_params` to override `rain_min` (mm/h) or `max_window` (steps).
+Use at least four observations. The largest requested odd window must fit
+the record. Windows with no interior samples or undefined correlations are
+excluded. If none remain, for example during an entirely dry record, the
+result contains no events.
 The separate native batch function `get_rr_events` retains its original defaults.
 
 ### Results and batch processing
