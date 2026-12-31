@@ -44,14 +44,23 @@ def step1_step2_tr_and_fluctuations_timeseries(rain, flow, rain_min, max_window)
 
     Returns
     -------
-    _type_
-        _description_
+    tuple or None
+        Response time and fluctuations, or None if no correlation is defined.
     """
     rain = rain.T
     flow = flow.T
     rain_int = np.nancumsum(rain)
     flow_int = np.nancumsum(flow)
     T = rain.size
+    if not isinstance(max_window, (int, np.integer)) or max_window < 3:
+        raise ValueError("DMCA max_window must be an integer of at least 3")
+    if T < 4:
+        raise ValueError("DMCA requires at least 4 observations")
+    largest_window = max_window if max_window % 2 else max_window - 1
+    if largest_window > T:
+        raise ValueError("DMCA max_window must fit the series")
+    # The interior slice below has T - window samples.
+    max_window = min(max_window, T - 1)
     rain_mean = np.empty(((max_window - 1) // 2, T))
     flow_mean = np.empty(((max_window - 1) // 2, T))
     fluct_rain = np.empty(((max_window - 1) // 2, T))
@@ -79,10 +88,12 @@ def step1_step2_tr_and_fluctuations_timeseries(rain, flow, rain_min, max_window)
             (fluct_rain[int_index, start_slice:dst_slice])
             * (fluct_flow[int_index, start_slice:dst_slice])
         )
-        rho[int_index] = F_rain_flow[int_index] / (
-            np.sqrt(F_rain[int_index]) * np.sqrt(F_flow[int_index])
-        )
-    pos_min = np.argmin(rho)
+        scale = np.sqrt(F_rain[int_index]) * np.sqrt(F_flow[int_index])
+        rho[int_index] = F_rain_flow[int_index] / scale if scale else np.nan
+    valid = np.flatnonzero(np.isfinite(rho))
+    if not valid.size:
+        return None
+    pos_min = valid[np.argmin(rho[valid])]
     Tr = pos_min + 1
     tol_fluct_rain = (rain_min / (2 * Tr + 1)) * Tr
     tol_fluct_flow = flow_int[-1] / 1e15
@@ -180,12 +191,12 @@ def step6_checks_on_rain_events(
     rain = rain.T
     beginning_rain = beginning_rain.copy()
     end_rain = end_rain.copy()
-    if beginning_rain[0] == 0:  # 掐头
+    if beginning_rain.size and beginning_rain[0] == 0:  # 掐头
         beginning_rain = beginning_rain[1:]
         end_rain = end_rain[1:]
         beginning_core = beginning_core[1:]
         end_core = end_core[1:]
-    if end_rain[-1] == rain.size - 1:  # 去尾
+    if end_rain.size and end_rain[-1] == rain.size - 1:  # 去尾
         beginning_rain = beginning_rain[:-2]
         end_rain = end_rain[:-2]
         beginning_core = beginning_core[:-2]
@@ -452,6 +463,8 @@ def step10_checks_on_overlapping_events(
 
 def baseflow_curve(beginning_flow, end_flow, flow, time):
     baseflow = np.copy(flow)
+    if not len(beginning_flow):
+        return baseflow
     beg_end_series = np.array([], dtype=beginning_flow[0].dtype)
     for j in range(len(beginning_flow)):
         beg_end_series = np.concatenate(
@@ -461,8 +474,8 @@ def baseflow_curve(beginning_flow, end_flow, flow, time):
     for k in range(len(beg_end_series) - 1):
         index_beg = np.where(time == beg_end_series[k])[0]
         index_end = np.where(time == beg_end_series[k + 1])[0]
-        index_beg = int(index_beg)
-        index_end = int(index_end)
+        index_beg = index_beg.item()
+        index_end = index_end.item()
         if (
             len(np.where(np.isnan(flow[index_beg : index_end + 1]) == 1)[0])
             >= len(flow[index_beg : index_end + 1]) * 0.9
@@ -552,8 +565,8 @@ def step11_event_analysis(
         )
         index_beginning_event = np.where(time == beginning_rain[h])[0]
         index_end_event = np.where(time == end_rain[h])[0]
-        index_beginning_event = int(index_beginning_event)
-        index_end_event = int(index_end_event)
+        index_beginning_event = index_beginning_event.item()
+        index_end_event = index_end_event.item()
         volume_rain[h] = (
             np.nansum(rain[index_beginning_event:index_end_event]) * multiple
         )
@@ -570,13 +583,19 @@ def step11_event_analysis(
         for h in range(len(beginning_flow)):
             index_beginning_event = np.where(time == beginning_flow[h])[0]
             index_end_event = np.where(time == end_flow[h])[0]
-            index_beginning_event = int(index_beginning_event)
-            index_end_event = int(index_end_event)
+            index_beginning_event = index_beginning_event.item()
+            index_end_event = index_end_event.item()
 
             q = flow[index_beginning_event:index_end_event]
             qb = baseflow[index_beginning_event:index_end_event]
             volume_runoff[h] = np.nansum(q - qb) * multiple
-    runoff_ratio = volume_runoff / volume_rain
+    # Zero-rain candidates are discarded below.
+    runoff_ratio = np.divide(
+        volume_runoff,
+        volume_rain,
+        out=np.full_like(volume_runoff, np.nan),
+        where=volume_rain != 0,
+    )
     result_df = pd.DataFrame(
         {
             "BEGINNING_RAIN": beginning_rain,
@@ -594,8 +613,8 @@ def step11_event_analysis(
     for i in range(len(beginning_rain)):
         index_beginning_event = np.where(time == beginning_flow[i])[0]
         index_end_event = np.where(time == end_flow[i])[0]
-        index_beginning_event = int(index_beginning_event)
-        index_end_event = int(index_end_event)
+        index_beginning_event = index_beginning_event.item()
+        index_end_event = index_end_event.item()
         if flow[index_beginning_event:index_end_event].max() < flow_threshold:
             drop_list.append(i)
         if result_df["DURATION_RAIN"].iloc[i] > duration_max:
@@ -632,43 +651,13 @@ def step11_event_analysis(
     )
 
 
-def rainfall_runoff_event_identify(
-    rain, flow, rain_min=0.02, max_window=100, multiple=24, flow_threshold=0.02
-):
-    """Full process for identification of rainfall-runoff events
-    We make function for each step, name the function as the step number and
-    add some anther necessary steps for the DMCA-ESR method.
-
-    Parameters
-    ----------
-    rain : pd.Series
-        rainfall time series, for the original data,
-        unit must be same as the time interval.
-        For example, when unit is mm/day, time interval is day
-    flow : pd.Series
-        streamflow time series,
-        the requirement for unit is same as the rainfall
-    rain_min : float
-        minimum rainfall threshold; its unit is mm/h
-    max_window : int
-        maximum window size in the first two steps
-        it has no unit, just meaning the number of time intervals,
-        no matter the time unit is hour, day, or others
-    multiple : int
-        24 for daily data, meaning convert unit from mm/day to mm/h
-        1 for hourly data
-    flow_threshold : float
-        events with max flow lower than it will be removed; its unit is mm/h
-    """
-    time = rain.index.to_numpy()
-    rain = rain.to_numpy() / multiple
-    flow = flow.to_numpy() / multiple
-    (
-        Tr,
-        fluct_rain_Tr,
-        fluct_flow_Tr,
-        fluct_bivariate_Tr,
-    ) = step1_step2_tr_and_fluctuations_timeseries(rain, flow, rain_min, max_window)
+def _event_bounds(time, rain, flow, rain_min, max_window):
+    fluctuations = step1_step2_tr_and_fluctuations_timeseries(
+        rain, flow, rain_min, max_window
+    )
+    if fluctuations is None:
+        return (time[:0],) * 4
+    Tr, fluct_rain_Tr, fluct_flow_Tr, fluct_bivariate_Tr = fluctuations
     beginning_core, end_core = step3_core_identification(fluct_bivariate_Tr)
     end_rain = step4_end_rain_events(
         beginning_core, end_core, rain, fluct_rain_Tr, rain_min
@@ -713,17 +702,48 @@ def rainfall_runoff_event_identify(
         end_flow,
         fluct_flow_Tr,
     )
-    (
-        beginning_rain,
-        end_rain,
-        beginning_flow,
-        end_flow,
-    ) = step10_checks_on_overlapping_events(
+    return step10_checks_on_overlapping_events(
         beginning_rain_ungrouped,
         end_rain_ungrouped,
         beginning_flow_ungrouped,
         end_flow_ungrouped,
         time,
+    )
+
+
+def rainfall_runoff_event_identify(
+    rain, flow, rain_min=0.02, max_window=100, multiple=24, flow_threshold=0.02
+):
+    """Full process for identification of rainfall-runoff events
+    We make function for each step, name the function as the step number and
+    add some anther necessary steps for the DMCA-ESR method.
+
+    Parameters
+    ----------
+    rain : pd.Series
+        rainfall time series, for the original data,
+        unit must be same as the time interval.
+        For example, when unit is mm/day, time interval is day
+    flow : pd.Series
+        streamflow time series,
+        the requirement for unit is same as the rainfall
+    rain_min : float
+        minimum rainfall threshold; its unit is mm/h
+    max_window : int
+        maximum window size in the first two steps
+        it has no unit, just meaning the number of time intervals,
+        no matter the time unit is hour, day, or others
+    multiple : int
+        24 for daily data, meaning convert unit from mm/day to mm/h
+        1 for hourly data
+    flow_threshold : float
+        events with max flow lower than it will be removed; its unit is mm/h
+    """
+    time = rain.index.to_numpy()
+    rain = rain.to_numpy() / multiple
+    flow = flow.to_numpy() / multiple
+    beginning_rain, end_rain, beginning_flow, end_flow = _event_bounds(
+        time, rain, flow, rain_min, max_window
     )
     (
         duration_rain,
