@@ -35,7 +35,9 @@ storage:
 
 1. Look up the dataset id in the registry (`HDS_DATASETS` + hydrodataset's datasets) to get the reader alias and relative path.
 2. Resolve the storage root from `storage.local.root` (local) or `storage.s3` (cloud), per `source` / `default_source`.
-3. Validate that the resulting absolute path exists.
+3. For local data, check the root and dataset directory exist. Cloud resolution
+   builds an S3 URI without contacting the store. A URI alone does not establish
+   access, version or data readiness.
 
 ```python
 from hydrodatasource.configs.data_resolver import (
@@ -52,6 +54,63 @@ ds = open_dataset("songliao_event")
 ctx = ResolverContext(storage={"local": {"root": "/your/data/root"}})
 ds = open_dataset("songliao_event", ctx=ctx)
 ```
+
+## Bind a CAMELS-US release to one reader
+
+Use separate contexts for separate deployments. An explicit `source` takes
+precedence over `storage.default_source`, which defaults to `local`. Pass
+`ctx.storage` to supply the roots for this call. A cloud-only context cannot
+resolve a local dataset from your home settings. Omit `ctx.storage` to use the
+normal home and project settings.
+
+```python
+from hydrodatasource import ResolverContext, open_dataset, resolve_data_path
+
+
+def team(prefix):
+    return ResolverContext(
+        registry={"camels_us": {"reader": "camels_us", "path": "datasets/us"}},
+        storage={"s3": {"bucket": "example-data", "prefix": prefix}},
+    )
+
+
+a, b = team("team-a"), team("team-b")
+for ctx in (a, b, a):
+    print(resolve_data_path("camels_us", source="cloud", ctx=ctx))
+# s3://example-data/team-a/datasets/us
+# s3://example-data/team-b/datasets/us
+# s3://example-data/team-a/datasets/us
+
+
+def read_area(ctx, release, connection_options, existing_cache_dir):
+    ds = open_dataset(
+        "camels_us",
+        source="cloud",
+        ctx=ctx,
+        release=release,
+        read_only=True,
+        storage_options=connection_options,
+        cache_path=existing_cache_dir,
+    )
+    with ds.read_attr_xrdataset(["01013500"], ["area"]) as attrs:
+        return ds.release_id, attrs.area.load().item(), attrs.area.attrs["units"]
+```
+
+The registry path is relative to the local root or S3 bucket and prefix.
+Use `"."` if the prefix is already the repository root. The CAMELS-US reader
+appends `zarr/camels_us/releases/<release>/` under that root. Supply read-only
+credentials separately through deployment-managed connection options. Keep
+connection details out of logs. Supplying `bucket` or `prefix` in
+`storage_options` overrides the resolved location.
+
+Release reads require a [release-aware hydrodataset](https://github.com/OuyangWenyu/hydrodataset/pull/37).
+The 0.3.0 reader rejects the `release` argument. On an unsupported reader,
+missing release or permission error, stop instead of retrying with the default
+version. To check both public readers against synthetic, read-only Zarr stores,
+run `python -m pytest tests/test_camels_release_context.py` with the release-aware
+reader installed. The example and release tests were checked with
+[hydrodataset 2529c617](https://github.com/OuyangWenyu/hydrodataset/commit/2529c61707f7be7708f9e07e7b7a96b229cb19dc)
+and AquaFetch 1.2.1. These tests use local files and do not verify a live OSS account.
 
 ## Legacy Config
 

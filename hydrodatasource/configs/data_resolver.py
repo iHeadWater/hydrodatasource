@@ -158,9 +158,14 @@ def _with_hds_extras(ctx: Optional[ResolverContext]) -> ResolverContext:
     merged_registry_dicts.append(HDS_DATASETS)
     merged_reader_aliases = dict(ctx.extra_reader_aliases or {})
     merged_reader_aliases.update(_HDS_READER_ALIASES)
+    storage = ctx.storage
+    if storage is not None and not isinstance(storage.get("local"), dict):
+        # An absent local section makes hydrodataset consult the home config.
+        # An explicit context must only resolve roots supplied by its caller.
+        storage = {**storage, "local": {}}
     return ResolverContext(
         project_root=ctx.project_root,
-        storage=ctx.storage,
+        storage=storage,
         registry=ctx.registry,
         extra_registry_dicts=merged_registry_dicts,
         extra_reader_aliases=merged_reader_aliases,
